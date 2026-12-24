@@ -40808,7 +40808,7 @@ unit.hour = unit.hr = unit.h = h
 unit.minute = unit.min = unit.m = m
 unit.second = unit.sec = unit.s = 1000
 unit.millisecond = unit.millisec = unit.ms = 1
-unit.microsecond = unit.microsec =  unit.us = unit.µs = 1e-3
+unit.microsecond = unit.microsec =  unit.us = unit.µs = unit.μs = 1e-3 // micro sign U+00B5 and Greek mu U+03BC
 unit.nanosecond = unit.nanosec = unit.ns = 1e-6
 
 unit.group = ','
@@ -40820,7 +40820,10 @@ unit.placeholder = ' _'
 ;// ./node_modules/parse-duration/index.js
 
 
-const durationRE = /(\d+(?::\d+){1,2}(?:\.\d*)?|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*([\p{L}]{0,14})/gu
+const durationRE = /(\d+(?::\d+){1,2}(?:\.\d*)?|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*((?:\p{L}[\p{L}\p{M}]{0,13})?)/gu
+
+// combining marks, eg. the accent in a decomposed é
+const markRE = /\p{M}/u
 
 parse_duration_parse.unit = en
 
@@ -40828,7 +40831,8 @@ parse_duration_parse.unit = en
 let groupRE, placeholder = null, parse_duration_group
 
 /**
- * look up a unit name, ignoring case and a trailing plural `s`
+ * look up a unit name, ignoring case and a trailing plural `s`;
+ * accents are composed only if the name is not found as is, so that known units cost nothing extra
  *
  * @param {object} unit
  * @param {string} name
@@ -40837,6 +40841,7 @@ let groupRE, placeholder = null, parse_duration_group
 const lookupUnit = (unit, name) => {
   name = String(name).toLowerCase()
   return unit[name] ?? (name.endsWith('s') ? unit[name.slice(0, -1)] : undefined)
+    ?? (markRE.test(name) ? lookupUnit(unit, name.normalize().replace(/\p{M}/gu, '')) : undefined)
 }
 
 /**
@@ -40846,7 +40851,7 @@ const lookupUnit = (unit, name) => {
  * @param {number} v
  * @return {number|undefined}
  */
-const smaller = (unit, v) => { for (const u in unit) if (unit[u] < v) return unit[u] }
+const smaller = (unit, v) => { for (const u in unit) if (unit[u] < v && typeof unit[u] == 'number') return unit[u] }
 
 /**
  * convert `str` to ms
@@ -40857,9 +40862,15 @@ const smaller = (unit, v) => { for (const u in unit) if (unit[u] < v) return uni
  */
 function parse_duration_parse(str = '', format = 'ms') {
   let result = null, prev, unit = parse_duration_parse.unit
+  const formatUnit = lookupUnit(unit, format)
+  const f = typeof formatUnit == 'number' && formatUnit || 1
 
-  if (unit.placeholder !== placeholder || unit.group !== parse_duration_group)
-    groupRE = new RegExp(`(\\d)[${(placeholder = unit.placeholder) ?? ''}${(parse_duration_group = unit.group) ?? ''}](?=\\d)`, 'g')
+  if (unit.placeholder !== placeholder || unit.group !== parse_duration_group) {
+    placeholder = unit.placeholder
+    parse_duration_group = unit.group
+    const separators = `${placeholder ?? ''}${parse_duration_group ?? ''}`.replace(/[\\[\]^-]/g, '\\$&')
+    groupRE = new RegExp(`(\\d)[${separators}](?=\\d)`, 'g')
+  }
 
   str = String(str)
   let s = str.replace(groupRE, '$1') // clean up group separators / placeholders
@@ -40872,7 +40883,7 @@ function parse_duration_parse(str = '', format = 'ms') {
     // eg. 1:30:00 -> 1h30m0s, 1:30 -> 1m30s, 1h30 -> 1h30m
     let v = m[2] ? lookupUnit(unit, m[2])
       : segs.length > 1 ? 1000 * 60 ** (segs.length - 1)
-      : prev ? smaller(unit, prev) : lookupUnit(unit, format)
+      : prev ? smaller(unit, prev) : f
 
     // clock segments descend through units, eg. 1:30 h -> 1h30m
     for (const seg of segs) {
@@ -40881,7 +40892,7 @@ function parse_duration_parse(str = '', format = 'ms') {
     }
   }
 
-  return result && ((result / (lookupUnit(unit, format) || 1)) * (str.trimStart()[0] === '-' ? -1 : 1))
+  return result && ((result / f) * (str.trimStart()[0] === '-' ? -1 : 1))
 }
 
 // EXTERNAL MODULE: ./node_modules/picomatch/index.js
